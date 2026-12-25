@@ -995,14 +995,22 @@ footer .wrap{padding-block:0 32px}
     const c=$("#tContact");
     if(data.c){ c.hidden=false; c.textContent=""; c.append(el("small",{text:"困ったときの連絡先"}),document.createTextNode(data.c)); } else c.hidden=true;
   }
-  let wakeLock=null;
+  let wakeLock=null, wakeWant=false;   // wakeWant：使う人が「オン」にしているか（アプリを切り替えると端末が勝手に解除するので、別に覚えておく）
   async function toggleWake(){
     const b=$("#wakeBtn");
-    if(wakeLock){ try{await wakeLock.release();}catch(e){} wakeLock=null; b.textContent="画面を消さない"; return; }
-    try{ wakeLock=await navigator.wakeLock.request("screen"); b.textContent="画面を消さない：オン"; wakeLock.addEventListener("release",()=>{wakeLock=null;b.textContent="画面を消さない";}); }
-    catch(e){ b.textContent="この端末では使えません"; }
+    if(wakeWant){ wakeWant=false; const l=wakeLock; wakeLock=null; b.textContent="画面を消さない"; if(l) try{await l.release();}catch(e){} return; }
+    wakeWant=true; await holdWake();
   }
-  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && $("#wakeBtn").textContent.endsWith("オン") && !wakeLock) toggleWake(); });
+  async function holdWake(){
+    const b=$("#wakeBtn");
+    try{
+      const l=await navigator.wakeLock.request("screen");
+      if(!wakeWant){ l.release().catch(()=>{}); return; }
+      wakeLock=l; b.textContent="画面を消さない：オン";
+      l.addEventListener("release",()=>{ if(wakeLock===l) wakeLock=null; });
+    }catch(e){ if(document.visibilityState!=="visible") return; wakeWant=false; b.textContent="この端末では使えません"; }
+  }
+  document.addEventListener("visibilitychange",()=>{ if(document.visibilityState==="visible" && wakeWant && !wakeLock) holdWake(); });
 
   // ---------- タブ ----------
   function show(which){
@@ -1046,12 +1054,18 @@ footer .wrap{padding-block:0 32px}
     $("#barTitle").textContent=data.t||"予定表"; $("#homeBtn").disabled=true;
     document.title=data.t||"予定表";
   }
+  // 届いたものを編集する前に、自分の書きかけがあれば、消してよいか確かめる。true＝届いたものを使う
+  const useReceived=what=>confirm("書きかけの"+what+"があります。\n\n「OK」… 届いた"+what+"を編集します（書きかけは消えます）\n「キャンセル」… 届いた方は使わず、書きかけの"+what+"を開きます");
   function leaveViewer(){
+    const own=loadDraft(); let received=true;
+    if(own && (own.t.trim()||own.c.trim()||own.e.length) && JSON.stringify(own)!==JSON.stringify(data) && !useReceived("予定表")){
+      received=false; data=own; weekOffset=0; dayOffset=0; fillHeader(); renderEntries(); changed();
+    }
     document.body.classList.remove("viewer");
     $("#viewerFoot").hidden=true;
     $("#barTitle").textContent="つたえる帳"; $("#homeBtn").disabled=false;
     document.title="つたえる帳";
-    $("#sharedNote").hidden=false;
+    $("#sharedNote").hidden=!received;
     show("Edit"); window.scrollTo(0,0);
   }
   $("#toEdit").onclick=leaveViewer;
@@ -1272,11 +1286,13 @@ footer .wrap{padding-block:0 32px}
     renderMemoView();
   }
   $("#mvToEdit").onclick=()=>{
+    const own=loadMemoDraft(), same=o=>JSON.stringify([o.to,o.f,o.m,o.b,o.c,o.s]); let received=true;
+    if(own && (own.to.trim()||own.f.trim()||own.m.trim()||own.b.trim()||own.c.some(x=>x.trim())) && same(own)!==same(memo) && !useReceived("メモ")){ received=false; memo=own; }
     memoViewer=false;
     document.body.classList.remove("viewer");
     $("#paneMemoView").hidden=true;
     $("#barTitle").textContent="つたえる帳"; document.title="つたえる帳"; $("#homeBtn").disabled=false;
-    $("#mSharedNote").hidden=false;
+    $("#mSharedNote").hidden=!received;
     saveMemoDraft(); fillMemoForm(); show("Memo"); window.scrollTo(0,0);
   };
 
